@@ -1,6 +1,6 @@
 //! Encode crossterm key and mouse events as the bytes a terminal would send.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventState, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use vt100::{MouseProtocolEncoding, MouseProtocolMode};
 
 /// Parse "ctrl-a" / "C-b" / "ctrl-space" into a key event matcher.
@@ -24,6 +24,16 @@ pub fn is_prefix(k: &KeyEvent, p: &(KeyCode, KeyModifiers)) -> bool {
             (KeyCode::Char(a), KeyCode::Char(b)) => a.eq_ignore_ascii_case(&b),
             (a, b) => a == b,
         }
+}
+
+/// A key event that only says a modifier or lock key went down. The kitty
+/// protocol reports these once it sends every key as an escape code; they
+/// type nothing and must not count as a key press (see docs/keyboard.md).
+pub fn is_modifier_only(k: &KeyEvent) -> bool {
+    matches!(
+        k.code,
+        KeyCode::Modifier(_) | KeyCode::CapsLock | KeyCode::NumLock | KeyCode::ScrollLock
+    )
 }
 
 fn modifier_param(m: KeyModifiers) -> u8 {
@@ -58,6 +68,13 @@ pub fn encode(k: &KeyEvent, app_cursor: bool) -> Vec<u8> {
 
     let mut out = match k.code {
         KeyCode::Char(c) => {
+            // The kitty protocol sends the key, not the text: with caps lock on it
+            // says so in the state and leaves the letter's case alone.
+            let c = if k.state.contains(KeyEventState::CAPS_LOCK) && c.is_alphabetic() && !ctrl {
+                swap_case(c)
+            } else {
+                c
+            };
             if ctrl {
                 let b = match c {
                     'a'..='z' | 'A'..='Z' => (c.to_ascii_lowercase() as u8) & 0x1f,
@@ -126,6 +143,15 @@ pub fn encode(k: &KeyEvent, app_cursor: bool) -> Vec<u8> {
         out.insert(0, 0x1b);
     }
     out
+}
+
+fn swap_case(c: char) -> char {
+    let swapped: Vec<char> =
+        if c.is_uppercase() { c.to_lowercase().collect() } else { c.to_uppercase().collect() };
+    match swapped[..] {
+        [one] => one,
+        _ => c,
+    }
 }
 
 /// Encode a mouse event at 0-based pane coordinates, or None if the child's
@@ -204,6 +230,47 @@ mod tests {
         assert_eq!(encode(&k(KeyCode::Char('é'), KeyModifiers::NONE), false), "é".as_bytes());
         let p = parse_prefix("ctrl-b");
         assert!(is_prefix(&k(KeyCode::Char('b'), KeyModifiers::CONTROL), &p));
+    }
+    fn with_state(code: KeyCode, m: KeyModifiers, state: KeyEventState) -> KeyEvent {
+        KeyEvent::new_with_kind_and_state(code, m, crossterm::event::KeyEventKind::Press, state)
+    }
+    /// Keys as crossterm reports them under the kitty flags salash pushes (#69).
+    #[test]
+    fn kitty_all_keys() {
+        let none = KeyModifiers::NONE;
+        assert_eq!(encode(&k(KeyCode::Enter, KeyModifiers::SHIFT), false), b"\x1b\r");
+        assert_eq!(encode(&k(KeyCode::Enter, KeyModifiers::ALT), false), b"\x1b\r");
+        assert_eq!(encode(&k(KeyCode::Enter, none), false), b"\r");
+        assert_eq!(encode(&k(KeyCode::BackTab, KeyModifiers::SHIFT), false), b"\x1b[Z");
+        assert_eq!(encode(&k(KeyCode::Backspace, KeyModifiers::SHIFT), false), b"\x7f");
+        // Shifted keys come as the shifted character with SHIFT cleared.
+        assert_eq!(encode(&k(KeyCode::Char('A'), none), false), b"A");
+        assert_eq!(encode(&k(KeyCode::Char('!'), none), false), b"!");
+        // Ctrl+Shift+c is still Ctrl+C, and still matches a ctrl-c prefix.
+        let ctrl_c = k(KeyCode::Char('C'), KeyModifiers::CONTROL);
+        assert_eq!(encode(&ctrl_c, false), vec![3]);
+        assert!(is_prefix(&ctrl_c, &parse_prefix("ctrl-c")));
+        // Caps lock flips letters only.
+        let caps = KeyEventState::CAPS_LOCK;
+        assert_eq!(encode(&with_state(KeyCode::Char('a'), none, caps), false), b"A");
+        assert_eq!(encode(&with_state(KeyCode::Char('A'), none, caps), false), b"a");
+        assert_eq!(encode(&with_state(KeyCode::Char('é'), none, caps), false), "É".as_bytes());
+        assert_eq!(encode(&with_state(KeyCode::Char('1'), none, caps), false), b"1");
+        assert_eq!(encode(&with_state(KeyCode::Char('c'), KeyModifiers::CONTROL, caps), false), vec![3]);
+        // Keypad keys type like the main keys.
+        let kp = KeyEventState::KEYPAD;
+        assert_eq!(encode(&with_state(KeyCode::Char('5'), none, kp), false), b"5");
+        assert_eq!(encode(&with_state(KeyCode::Enter, none, kp), false), b"\r");
+    }
+    #[test]
+    fn modifier_only_keys() {
+        use crossterm::event::ModifierKeyCode;
+        let shift = k(KeyCode::Modifier(ModifierKeyCode::LeftShift), KeyModifiers::SHIFT);
+        assert!(is_modifier_only(&shift));
+        assert!(is_modifier_only(&k(KeyCode::CapsLock, KeyModifiers::NONE)));
+        assert!(!is_modifier_only(&k(KeyCode::Enter, KeyModifiers::SHIFT)));
+        assert!(!is_modifier_only(&k(KeyCode::Char('a'), KeyModifiers::NONE)));
+        assert_eq!(encode(&shift, false), b"");
     }
     #[test]
     fn mouse_sgr() {

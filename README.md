@@ -508,7 +508,7 @@ src/
     tests/      unit tests, split by the same topics
   ui.rs         ratatui rendering (sidebar, tab bar, terminal, popups)
   term.rs       PTY + vt100 pane (portable-pty, tui-term)
-  keys.rs       key event -> terminal bytes
+  keys.rs       key event -> terminal bytes (kitty flags: docs/keyboard.md)
   clipboard.rs  copy to the system clipboard and OSC 52
   vault.rs      Obsidian notes (todo/active/done/archive), slugs, frontmatter
   providers.rs  GitHub (gh), Jira REST v3

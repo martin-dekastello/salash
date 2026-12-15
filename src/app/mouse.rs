@@ -7,7 +7,7 @@ impl App {
 
     pub fn handle(&mut self, ev: Event) {
         match ev {
-            Event::Key(k) if k.kind != KeyEventKind::Release => self.on_key(k),
+            Event::Key(k) if k.kind != KeyEventKind::Release && !keys::is_modifier_only(&k) => self.on_key(k),
             Event::Paste(s) => self.on_paste(s),
             Event::Mouse(m) if self.cfg.mouse => self.on_mouse(m),
             _ => {}

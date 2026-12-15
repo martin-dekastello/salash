@@ -211,3 +211,19 @@ fn change_notifications_follow_status_not_hook_noise() {
     let d = diff(&renamed, &fingerprints(&app));
     assert!(d.list && d.uris.contains(&"salash://tab/t".to_string()), "{d:?}");
 }
+
+/// With the kitty protocol, pressing Shift alone is a key event (#69): it must
+/// not close Help or use up the key after the prefix.
+#[test]
+fn modifier_only_presses_are_not_keys() {
+    use crossterm::event::ModifierKeyCode;
+    let shift = Event::Key(KeyEvent::new(KeyCode::Modifier(ModifierKeyCode::LeftShift), KeyModifiers::SHIFT));
+    let mut app = focus_app(Focus::Terminal);
+    app.mode = Mode::Help;
+    app.handle(shift.clone());
+    app.handle(Event::Key(KeyEvent::new(KeyCode::CapsLock, KeyModifiers::NONE)));
+    assert!(app.mode == Mode::Help);
+    app.mode = Mode::Prefix;
+    app.handle(shift);
+    assert!(app.mode == Mode::Prefix);
+}
