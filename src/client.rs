@@ -109,9 +109,13 @@ fn run(inst: &Instance, conn: Stream) -> Result<()> {
         return Err(e.into());
     }
     let mouse = mouse && execute!(out, EnableMouseCapture).is_ok();
+    // Flag 8 so Enter/Tab/Backspace carry their modifiers (Shift+Enter), flag 4 so
+    // shifted keys arrive as the shifted character. See docs/keyboard.md.
+    let flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+        | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
+        | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES;
     let keyboard = matches!(terminal::supports_keyboard_enhancement(), Ok(true))
-        && execute!(out, PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))
-            .is_ok();
+        && execute!(out, PushKeyboardEnhancementFlags(flags)).is_ok();
     let prev_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         restore(mouse, keyboard);
